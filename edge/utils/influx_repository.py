@@ -550,6 +550,76 @@ from(bucket: "{_escape_flux_str(self.bucket)}")
                     return val
         return None
 
+    def obtener_serie_multisensor(
+        self,
+        ventana_minutos: int,
+        horas_atras: int | None = None,
+        modo_demo: bool = True,
+        campo: str = "campo1",
+        dt_ref: datetime | None = None,
+    ) -> dict[str, Any]:
+        """
+        Consulta promedios sincronizados de temperatura, luminosidad y humedad_suelo
+        agrupados en ventanas de `ventana_minutos` minutos desde `lecturas_sensores`.
+        """
+        every_min = max(1, int(ventana_minutos))
+        variables = ("temperatura", "luminosidad", "humedad_suelo")
+        ahora_ref = dt_ref if dt_ref is not None else datetime.now(self.tz)
+        ahora_local = (
+            ahora_ref.replace(tzinfo=self.tz)
+            if ahora_ref.tzinfo is None
+            else ahora_ref.astimezone(self.tz)
+        )
+
+        if horas_atras is not None:
+            rango_flux = f"range(start: -{max(1, int(horas_atras))}h)"
+        else:
+            start_utc, stop_utc = self._rango_dia_utc(ahora_local)
+            rango_flux = f"range(start: {start_utc}, stop: {stop_utc})"
+
+        flux = f'''
+from(bucket: "{_escape_flux_str(self.bucket)}")
+  |> {rango_flux}
+  |> filter(fn: (r) => r._measurement == "lecturas_sensores")
+  |> filter(fn: (r) => r.campo == "{_escape_flux_str(campo)}")
+  |> filter(fn: (r) => r.variable == "temperatura" or r.variable == "luminosidad" or r.variable == "humedad_suelo")
+  |> filter(fn: (r) => r._field == "valor")
+  |> group(columns: ["variable"])
+  |> aggregateWindow(every: {every_min}m, fn: mean, createEmpty: false, timeSrc: "_start")
+  |> sort(columns: ["_time"])
+'''
+        tablas = self._consultar("obtener_serie_multisensor", flux)
+        mapa_valores: dict[datetime, dict[str, float]] = {}
+
+        for tabla in tablas:
+            for record in tabla.records:
+                dt_raw = record.get_time()
+                val = _to_float(record.get_value())
+                variable = record.values.get("variable")
+                if dt_raw is None or val is None or variable not in variables:
+                    continue
+                dt_utc = (
+                    dt_raw.replace(tzinfo=timezone.utc)
+                    if dt_raw.tzinfo is None
+                    else dt_raw.astimezone(timezone.utc)
+                )
+                mapa_valores.setdefault(dt_utc, {})[variable] = round(val, 2)
+
+        tiempos_ordenados = sorted(mapa_valores.keys())
+        etiquetas = [self._a_local(dt).strftime("%H:%M") for dt in tiempos_ordenados]
+        series = {
+            var: [mapa_valores[dt].get(var, None) for dt in tiempos_ordenados]
+            for var in variables
+        }
+
+        return {
+            "modo_demo": bool(modo_demo),
+            "intervalo_min": every_min,
+            "actualizado_en": ahora_local.strftime("%H:%M:%S"),
+            "etiquetas": etiquetas,
+            "series": series,
+        }
+
     def ejecutar_healthcheck(self) -> dict[str, Any]:
         """Escribe y consulta un punto aislado en `healthcheck_test` para validar E2E."""
         test_id = uuid4().hex

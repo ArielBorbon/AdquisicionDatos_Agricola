@@ -576,3 +576,41 @@ body {
     transform: translateY(0);
   }
 }
+
+/* Gráfica Comparativa Multisensor (3 ESP32) */
+.card-full-width {
+  grid-column: 1 / -1;
+}
+
+.card-subtitle {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.multisensor-chart-wrapper {
+  position: relative;
+  height: 340px;
+  width: 100%;
+}
+
+.multisensor-empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(248, 250, 249, 0.88);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .multisensor-chart-wrapper {
+    height: 260px;
+  }
+}

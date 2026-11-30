@@ -16,6 +16,7 @@ const MQTT_CONFIG = {
     iluminacion: "campo1/edge/invernaderos/invernadero1/#",
     suelo: "campo1/edge/parcelas/parcela1/#",
     maiz: "campo1/edge/parcelas/maiz1/#",
+    multisensor: "campo1/edge/multisensor_historial",
     requestHistorial: "campo1/dashboard/request/historial",
   },
 };
@@ -185,6 +186,7 @@ const kpiCenterTextPlugin = {
 let kpiDoughnutChart = null;
 let lumTrendChart = null;
 let sueloTrendChart = null;
+let multisensorChart = null;
 
 function inicializarGraficas() {
   // 1. Dona de Iluminación
@@ -364,6 +366,101 @@ function inicializarGraficas() {
       plugins: { legend: { display: false } },
     },
   });
+
+  // 6. Gráfica Temporal Multisensor (Dual Y-Axis)
+  const canvasMulti = document.getElementById("multisensor-chart");
+  if (canvasMulti) {
+    const ctxMulti = canvasMulti.getContext("2d");
+    multisensorChart = new Chart(ctxMulti, {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: "Temperatura del Aire (°C)",
+            data: [],
+            yAxisID: "yTemperatura",
+            borderColor: "#ef4444",
+            backgroundColor: "rgba(239, 68, 68, 0.12)",
+            borderWidth: 2.5,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            tension: 0.25,
+            spanGaps: true,
+          },
+          {
+            label: "Luminosidad (%)",
+            data: [],
+            yAxisID: "yPorcentaje",
+            borderColor: "#f59e0b",
+            backgroundColor: "rgba(245, 158, 11, 0.12)",
+            borderWidth: 2.5,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            tension: 0.25,
+            spanGaps: true,
+          },
+          {
+            label: "Humedad del Suelo (%)",
+            data: [],
+            yAxisID: "yPorcentaje",
+            borderColor: "#0ea5e9",
+            backgroundColor: "rgba(14, 165, 233, 0.12)",
+            borderWidth: 2.5,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            tension: 0.25,
+            spanGaps: true,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: {
+            position: "top",
+            labels: { usePointStyle: true, padding: 16, font: { size: 12, weight: "600" } },
+          },
+          tooltip: {
+            callbacks: {
+              label(context) {
+                const raw = context.parsed.y;
+                if (raw === null || raw === undefined || Number.isNaN(raw)) {
+                  return ` ${context.dataset.label}: Sin lectura`;
+                }
+                const unidad = context.dataset.yAxisID === "yTemperatura" ? "°C" : "%";
+                return ` ${context.dataset.label}: ${raw.toFixed(2)} ${unidad}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: { maxRotation: 45, autoSkip: true, maxTicksLimit: 16 },
+          },
+          yPorcentaje: {
+            type: "linear",
+            position: "left",
+            min: 0,
+            max: 100,
+            title: { display: true, text: "Luminosidad / Humedad (%)" },
+            ticks: { callback: (v) => `${v}%` },
+          },
+          yTemperatura: {
+            type: "linear",
+            position: "right",
+            min: 0,
+            suggestedMax: 50,
+            title: { display: true, text: "Temperatura (°C)" },
+            ticks: { callback: (v) => `${v}°C` },
+            grid: { drawOnChartArea: false },
+          },
+        },
+      },
+    });
+  }
 }
 
 // ==========================================================
@@ -1066,9 +1163,63 @@ function actualizarDpdClima(payload) {
 }
 
 // ==========================================================
+// MÓDULO 4: GRÁFICA COMPARATIVA MULTISENSOR (3 ESP32)
+// ==========================================================
+function actualizarGraficaMultisensor(payload) {
+  try {
+    const data = JSON.parse(payload);
+    if (!data || typeof data !== "object") return;
+
+    const esDemo = Boolean(data.modo_demo);
+    const intervalo = Number(data.intervalo_min) || (esDemo ? 1 : 30);
+    const actualizado = data.actualizado_en || new Date().toLocaleTimeString();
+
+    const badge = document.getElementById("multisensor-modo-badge");
+    if (badge) {
+      badge.textContent = esDemo
+        ? `Modo DEMO (cada ${intervalo} min)`
+        : `Producción (cada ${intervalo} min)`;
+      badge.className = esDemo ? "state-badge state-azul" : "state-badge state-verde";
+    }
+
+    const updatedEl = document.getElementById("multisensor-updated");
+    if (updatedEl) {
+      updatedEl.textContent = `Actualizado: ${actualizado}`;
+    }
+
+    const etiquetas = Array.isArray(data.etiquetas) ? data.etiquetas : [];
+    const series = data.series && typeof data.series === "object" ? data.series : {};
+    const tempArr = Array.isArray(series.temperatura) ? series.temperatura : [];
+    const lumArr = Array.isArray(series.luminosidad) ? series.luminosidad : [];
+    const sueloArr = Array.isArray(series.humedad_suelo) ? series.humedad_suelo : [];
+
+    const emptyEl = document.getElementById("multisensor-empty");
+    if (emptyEl) {
+      emptyEl.classList.toggle("hidden", etiquetas.length > 0);
+    }
+
+    if (multisensorChart) {
+      multisensorChart.data.labels = etiquetas;
+      multisensorChart.data.datasets[0].data = tempArr;
+      multisensorChart.data.datasets[1].data = lumArr;
+      multisensorChart.data.datasets[2].data = sueloArr;
+      multisensorChart.update();
+    }
+  } catch (err) {
+    console.error("Error procesando payload multisensor:", err);
+  }
+}
+
+// ==========================================================
 // ENRUTADOR MODULAR DE TÓPICOS MQTT
 // ==========================================================
 const MODULE_HANDLERS = [
+  {
+    prefix: "campo1/edge/multisensor_historial",
+    handle(topic, payload) {
+      if (topic === MQTT_CONFIG.topics.multisensor) actualizarGraficaMultisensor(payload);
+    },
+  },
   {
     prefix: "campo1/edge/invernaderos/invernadero1/luminosidad/",
     handle(topic, payload) {
@@ -1142,7 +1293,12 @@ function conectarMQTT(usarGuestFallback = false) {
     intentosFallidos = 0;
     setStatus(`Conectado (WS :15675 · ${opciones.username})`, "status-connected");
     client.subscribe(
-      [MQTT_CONFIG.topics.iluminacion, MQTT_CONFIG.topics.suelo, MQTT_CONFIG.topics.maiz],
+      [
+        MQTT_CONFIG.topics.iluminacion,
+        MQTT_CONFIG.topics.suelo,
+        MQTT_CONFIG.topics.maiz,
+        MQTT_CONFIG.topics.multisensor,
+      ],
       { qos: 1 },
       (err) => {
         if (!err) {

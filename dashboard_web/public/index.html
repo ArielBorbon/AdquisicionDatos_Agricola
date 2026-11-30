@@ -242,6 +242,32 @@
         </div>
       </div>
     </section>
+
+    <!-- =======================================================
+         MÓDULO 4 (ACTIVO): MONITOREO COMPARATIVO MULTISENSOR (3 ESP32)
+         ======================================================= -->
+    <section id="modulo-multisensor" class="card card-active card-full-width">
+      <div class="card-header">
+        <div>
+          <span class="module-tag">Vista Sincronizada · 3 ESP32</span>
+          <h2>Monitoreo Comparativo en Tiempo Real (3 Sensores)</h2>
+          <p class="card-subtitle">
+            Temperatura del Aire (°C) · Luminosidad (%) · Humedad del Suelo (%)
+          </p>
+        </div>
+        <div class="header-badges">
+          <span id="multisensor-modo-badge" class="state-badge state-azul">Modo DEMO (cada 1 min)</span>
+          <span id="multisensor-updated" class="chip">Actualizado: --:--:--</span>
+        </div>
+      </div>
+
+      <div class="multisensor-chart-wrapper">
+        <canvas id="multisensor-chart"></canvas>
+        <div id="multisensor-empty" class="multisensor-empty-state">
+          Esperando lecturas de los sensores...
+        </div>
+      </div>
+    </section>
   </main>
 
   <script src="index.js"></script>

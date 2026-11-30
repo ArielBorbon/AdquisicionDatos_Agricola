@@ -25,5 +25,6 @@ TOPICOS_SALIDA = {
     "lum_prom": "campo1/edge/invernaderos/invernadero1/luminosidad/promedio",
     "lum_estado": "campo1/edge/invernaderos/invernadero1/luminosidad/estado",
     "lum_historial": "campo1/edge/invernaderos/invernadero1/luminosidad/historial",
-    "gdd_historial_diario": "campo1/edge/parcelas/maiz1/gdd/historial_diario"
+    "gdd_historial_diario": "campo1/edge/parcelas/maiz1/gdd/historial_diario",
+    "multisensor_historial": "campo1/edge/multisensor_historial"
 }

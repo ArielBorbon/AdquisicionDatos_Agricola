@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import random
 import signal
+import threading
+import time
 
 from dotenv import load_dotenv  # type: ignore
 import paho.mqtt.client as mqtt  # type: ignore
@@ -43,13 +45,24 @@ try:
 except ValueError:
     puerto = 1883
 
-SEED_GDD_DEMO = (os.getenv("SEED_GDD_DEMO") or "true").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "si",
-    "on",
-)
+def _leer_bool_env(nombre: str, default: bool) -> bool:
+    raw = os.getenv(nombre)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "si", "on")
+
+
+def _leer_int_env(nombre: str, default: int, minimo: int = 1) -> int:
+    raw = os.getenv(nombre)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(minimo, int(raw.strip()))
+    except ValueError:
+        return default
+
+
+SEED_GDD_DEMO = _leer_bool_env("SEED_GDD_DEMO", True)
 
 id_cliente = "edge-gateway-principal"
 mqtt_user = "edge_node"
@@ -61,6 +74,17 @@ mqtt_password = "password_seguro_edge"
 #   MODO_DEMO = False -> tiempos para producción real
 # ==========================================================
 MODO_DEMO = True
+
+MULTISENSOR_MODO_DEMO = _leer_bool_env("MULTISENSOR_MODO_DEMO", MODO_DEMO)
+MULTISENSOR_VENTANA_DEMO_MIN = _leer_int_env("MULTISENSOR_VENTANA_DEMO_MIN", 1, minimo=1)
+MULTISENSOR_VENTANA_PROD_MIN = _leer_int_env("MULTISENSOR_VENTANA_PROD_MIN", 30, minimo=1)
+MULTISENSOR_HORAS_HISTORIAL_DEMO = _leer_int_env("MULTISENSOR_HORAS_HISTORIAL_DEMO", 2, minimo=1)
+MULTISENSOR_VENTANA_MIN = (
+    MULTISENSOR_VENTANA_DEMO_MIN if MULTISENSOR_MODO_DEMO else MULTISENSOR_VENTANA_PROD_MIN
+)
+MULTISENSOR_HORAS_HISTORIAL = (
+    MULTISENSOR_HORAS_HISTORIAL_DEMO if MULTISENSOR_MODO_DEMO else None
+)
 
 if MODO_DEMO:
     VENTANA_CLIMA_SEG = 60                 # Temperatura / Humedad Aire / DPV / DPD (1 min)
@@ -99,6 +123,9 @@ ventana_suelo_actual = None
 buffer_suelo_hist = []
 ventana_suelo_hist_actual = None
 muestras_tasa = deque()  # Tuplas (datetime, promedio) para regresión de secado
+
+evento_parada = threading.Event()
+hay_datos_multisensor_nuevos = False
 
 
 def inicializar_gdd_desde_influx() -> float:
@@ -390,10 +417,11 @@ def on_connect(cliente, userdata, flags, reason_code, properties=None):
             "etapa_crecimiento": etapa_actual,
         }
         cliente.publish(TOPICOS_SALIDA["gdd"], json.dumps(payload_gdd), qos=1, retain=True)
+    despachar_historial_multisensor(cliente)
 
 
 def on_message(cliente, userdata, message):
-    global buffers, ventana_actual, ventana_gdd_actual, buffer_lum_30m, ventana_30m_actual, ultimo_despacho_grafica, gdd_acumulado_anterior
+    global buffers, ventana_actual, ventana_gdd_actual, buffer_lum_30m, ventana_30m_actual, ultimo_despacho_grafica, gdd_acumulado_anterior, hay_datos_multisensor_nuevos
 
     payload = message.payload.decode("utf-8")
     topico = message.topic
@@ -405,6 +433,7 @@ def on_message(cliente, userdata, message):
         despachar_historial_hoy(cliente, ahora)
         despachar_historial_suelo(cliente, ahora)
         despachar_historial_gdd_diario(cliente)
+        despachar_historial_multisensor(cliente)
         return
 
     # Lectura del payload (Fecha/Hora + Valor)
@@ -422,6 +451,7 @@ def on_message(cliente, userdata, message):
             return
         if repo is not None:
             repo.guardar_lectura_cruda("campo1", "parcela1", "nova_e480", "humedad_suelo", valor, dt_mensaje)
+        hay_datos_multisensor_nuevos = True
         manejar_suelo(cliente, dt_mensaje, valor)
         return
 
@@ -429,6 +459,7 @@ def on_message(cliente, userdata, message):
     if topico == "campo1/invernaderos/invernadero1/luminosidad":
         if repo is not None:
             repo.guardar_lectura_cruda("campo1", "invernadero1", "ldr", "luminosidad", valor, dt_mensaje)
+        hay_datos_multisensor_nuevos = True
 
         if valor <= 20:
             estado_lum = "Gris|Fotosíntesis mínima o nula.|Condición normal de noche. Si ocurre de día, revisar iluminación."
@@ -464,8 +495,10 @@ def on_message(cliente, userdata, message):
         return
 
     # Clima (Temperatura y Humedad Aire)
-    if topico == "campo1/parcelas/maiz1/temperatura/centigrados" and repo is not None:
-        repo.guardar_lectura_cruda("campo1", "maiz1", "dht11", "temperatura", valor, dt_mensaje)
+    if topico == "campo1/parcelas/maiz1/temperatura/centigrados":
+        if repo is not None:
+            repo.guardar_lectura_cruda("campo1", "maiz1", "dht11", "temperatura", valor, dt_mensaje)
+        hay_datos_multisensor_nuevos = True
     elif topico == "campo1/parcelas/maiz1/humedad/aire" and repo is not None:
         repo.guardar_lectura_cruda("campo1", "maiz1", "dht11", "humedad_aire", valor, dt_mensaje)
 
@@ -561,6 +594,54 @@ def despachar_historial_gdd_diario(cliente):
     print(f"[REQUEST] Historial diario de GDD despachado ({len(serie_gdd)} días).")
 
 
+def despachar_historial_multisensor(cliente):
+    if repo is not None:
+        payload = repo.obtener_serie_multisensor(
+            ventana_minutos=MULTISENSOR_VENTANA_MIN,
+            horas_atras=MULTISENSOR_HORAS_HISTORIAL,
+            modo_demo=MULTISENSOR_MODO_DEMO,
+        )
+    else:
+        payload = {
+            "modo_demo": bool(MULTISENSOR_MODO_DEMO),
+            "intervalo_min": MULTISENSOR_VENTANA_MIN,
+            "actualizado_en": datetime.now().strftime("%H:%M:%S"),
+            "etiquetas": [],
+            "series": {"temperatura": [], "luminosidad": [], "humedad_suelo": []},
+        }
+    cliente.publish(TOPICOS_SALIDA["multisensor_historial"], json.dumps(payload), qos=1, retain=True)
+
+
+def iniciar_despachador_multisensor(cliente) -> threading.Thread:
+    """Despachador periódico no bloqueante para la serie multisensor."""
+
+    def _bucle():
+        global hay_datos_multisensor_nuevos
+        intervalo_ventana_seg = MULTISENSOR_VENTANA_MIN * 60
+        tick_seg = min(30, intervalo_ventana_seg) if MULTISENSOR_MODO_DEMO else intervalo_ventana_seg
+        ultimo_envio = time.monotonic()
+
+        while not evento_parada.wait(timeout=tick_seg):
+            if not cliente.is_connected():
+                continue
+            ahora_mono = time.monotonic()
+            if MULTISENSOR_MODO_DEMO:
+                debe_publicar = (
+                    hay_datos_multisensor_nuevos or (ahora_mono - ultimo_envio) >= intervalo_ventana_seg
+                )
+            else:
+                debe_publicar = True
+
+            if debe_publicar:
+                hay_datos_multisensor_nuevos = False
+                ultimo_envio = ahora_mono
+                despachar_historial_multisensor(cliente)
+
+    hilo = threading.Thread(target=_bucle, name="multisensor-dispatcher", daemon=True)
+    hilo.start()
+    return hilo
+
+
 if __name__ == "__main__":
     inicializar_estado()
 
@@ -574,6 +655,7 @@ if __name__ == "__main__":
 
     def _detener_limpio(signum, frame):
         print(f"\n[EDGE] Señal {signum} recibida. Cerrando MQTT e InfluxDB...")
+        evento_parada.set()
         try:
             cliente.disconnect()
         except Exception:
@@ -583,10 +665,13 @@ if __name__ == "__main__":
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _detener_limpio)
 
+    iniciar_despachador_multisensor(cliente)
+
     try:
         cliente.connect(host=urlServidor, port=puerto)
         cliente.loop_forever()
     finally:
+        evento_parada.set()
         try:
             cliente.disconnect()
         except Exception:
