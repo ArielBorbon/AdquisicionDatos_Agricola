@@ -1291,7 +1291,7 @@ function conectarMQTT(usarGuestFallback = false) {
   client.on("connect", () => {
     conectadoAlgunaVez = true;
     intentosFallidos = 0;
-    setStatus(`Conectado (WS :15675 · ${opciones.username})`, "status-connected");
+    setStatus("En línea", "status-connected");
     client.subscribe(
       [
         MQTT_CONFIG.topics.iluminacion,

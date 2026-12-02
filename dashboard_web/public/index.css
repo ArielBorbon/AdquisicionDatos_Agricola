@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&family=Lato:ital,wght@0,100;0,300;0,400;0,700;0,900;1,100;1,300;1,400;1,700;1,900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap');
+
 :root {
   --bg: #f3f6f4;
   --surface: #ffffff;
@@ -23,7 +25,7 @@
 }
 
 body {
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Lato", sans-serif;
   background: var(--bg);
   color: var(--text);
   line-height: 1.45;
@@ -32,7 +34,7 @@ body {
 
 /* Header */
 .topbar {
-  max-width: 1440px;
+  max-width: 100%;
   margin: 0 auto 20px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -49,7 +51,7 @@ body {
 .topbar-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
 }
 
 .brand-dot {
@@ -62,11 +64,11 @@ body {
 
 .topbar h1 {
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .subtitle {
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   color: var(--text-muted);
 }
 
@@ -106,10 +108,10 @@ body {
 
 /* Grid modular */
 .dashboard-grid {
-  max-width: 1440px;
+  max-width: 100%;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(3, minmax(360px, 1fr));
   gap: 20px;
   align-items: stretch;
 }
@@ -150,6 +152,7 @@ body {
 
 .card-header h2 {
   font-size: 1.15rem;
+  font-weight: 800;
 }
 
 /* Badges de estado */
